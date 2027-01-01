@@ -1,0 +1,265 @@
+<!doctype html>
+<html lang="en-GB"><head><meta charset="utf-8"><title>PROTOTYPE: Light the valley</title>
+<meta name="viewport" content="width=device-width">
+<!-- THROWAWAY PROTOTYPE. Question: should spelling alternate with play, or be woven in?
+Both games share the world, words, prices and spelling steps. Only where and when spelling happens differs.
+Nothing is saved: reloading starts again. -->
+<style>
+*{box-sizing:border-box}body{margin:0;background:#12161c;color:#e9edf2;font:17px/1.45 Verdana,Arial,sans-serif}
+button{font:inherit;color:inherit;background:#2b3541;border:2px solid #465564;border-radius:8px;padding:7px 12px;cursor:pointer}
+button:hover{border-color:#ffd166}button.on{border-color:#ffd166;background:#4a4223}button.main{background:#ffd166;color:#1b1b1b;border-color:#ffd166;font-weight:bold}
+button:disabled{opacity:.45;cursor:default}
+#tag{position:fixed;right:8px;bottom:6px;font-size:12px;color:#93a1af}
+#menu,#end{max-width:760px;margin:5vh auto;padding:24px}#menu .row{display:flex;gap:16px;margin:20px 0}#menu .row button{flex:1;padding:26px;font-size:24px}
+#game{max-width:1120px;margin:auto;padding:8px;display:none}
+#top,#tools{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:5px 0}#stock{display:flex;gap:16px;flex:1;font-weight:bold}
+#goal{background:#22303c;border-left:5px solid #ffd166;padding:6px 12px;min-height:38px}
+canvas{display:block;width:100%;border-radius:8px;cursor:crosshair;touch-action:none}#tip{min-height:28px;color:#b9c6d2;font-size:15px}
+#tools small{display:block;font-size:12px;color:#b9c6d2}
+#panel{position:fixed;display:none;background:#fbf6e9;color:#1d2126;border-radius:12px;padding:16px;box-shadow:0 8px 40px #000c;z-index:5;width:390px}
+#panel.desk{left:50%;top:50%;transform:translate(-50%,-50%);width:600px;padding:34px;font-size:20px;box-shadow:0 0 0 2000px #0009}
+#panel input{font:28px Verdana,Arial,sans-serif;letter-spacing:2px;width:100%;padding:6px 10px;border:3px solid #69798a;border-radius:8px;background:#fff;color:#111}
+#panel button{background:#e6dfca;border-color:#b9ae8d}#panel button.main{background:#2c7a4b;color:#fff;border-color:#2c7a4b}
+#panel .btns{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap}#panel .word{font-size:34px;letter-spacing:3px;margin:6px 0}#panel .word b{background:#ffd166;border-radius:4px}
+#panel p{margin:4px 0 10px}pre{white-space:pre-wrap;background:#22303c;padding:14px;border-radius:8px}
+</style></head><body>
+<div id="menu"><h1>Light the valley</h1>
+<p>Zombies have put the lights out. Build a small factory, make turrets, and take the valley back. Nothing you build is ever lost, and zombies only come when <b>you</b> say so.</p>
+<div class="row"><button data-m="alt">Game A</button><button data-m="woven">Game B</button></div>
+<label><input type="checkbox" id="flash"> No sound: show each word for a moment instead</label>
+<p><button id="testv">Test the voice</button> <span id="vinfo"></span></p>
+<p style="font-size:13px;color:#93a1af">Rough prototype. About 5 to 10 minutes each. Nothing is saved, so closing the page starts again.</p></div>
+<div id="game"><div id="top"><div id="stock"></div><button id="desk" class="main">Spelling Desk</button><button id="repair">Repair all (free)</button><button id="finish">Finish</button></div>
+<div id="goal"></div><div id="tools"></div><canvas id="c" width="1092" height="630"></canvas><div id="tip"></div></div>
+<div id="end"  style="display:none"></div><div id="panel"></div><div id="tag">PROTOTYPE</div>
+
+<script>
+// ===== World rules: no page code in here =====
+const W=26,H=15,GEN=[2,7],STORE=[7,7],DIRS=[[1,0],[0,1],[-1,0],[0,-1]];
+const KINDS={belt:{name:'Belt',cost:{}},digger:{name:'Digger',cost:{wood:5}},furnace:{name:'Furnace',cost:{wood:10}},
+ turret:{name:'Turret',cost:{plate:10}},burner:{name:'Coal burner',cost:{plate:15}}};
+const AREAS=[null,{name:'Old Quarry',from:11,to:18,cost:20,n:8,hp:4},{name:'Reactor Site',from:19,to:25,cost:60,n:18,hp:6}];
+const NAMES={wood:'wood',ore:'iron ore',plate:'iron plates',coal:'coal',glow:'uranium'};
+function terrain(x,y){
+ if(x>=2&&x<=4&&y>=2&&y<=3)return'ore'; if(x>=2&&x<=4&&y>=11&&y<=12)return'wood';
+ if(x>=13&&x<=15&&y>=2&&y<=3)return'ore'; if(x>=13&&x<=15&&y>=11&&y<=12)return'coal';
+ if(x>=21&&x<=23&&y>=6&&y<=8)return'glow'; return null}
+class World{
+ constructor(mode){this.mode=mode;this.kh=0;this.spare={};this.stock={wood:60,ore:0,plate:0,coal:0,glow:0};
+  this.g=Array.from({length:H},()=>Array(W).fill(null));this.put(GEN,'gen');this.put(STORE,'store');
+  this.lit=1;this.site={1:{paid:false,lamps:0},2:{paid:false,lamps:0}};this.wave=null;this.msg='';this.made=0}
+ put([x,y],type){return this.g[y][x]={type,x,y,dir:0,item:null,p:0,t:0,buf:0,level:1,live:true,off:false,shot:0}}
+ at(x,y){return this.g[y]?.[x]||null}
+ areaOf(x){return x<11?0:x<19?1:2}
+ isLit(x){return this.areaOf(x)<this.lit}
+ speed(){let n=0;for(const c of this.cells())if(c.type=='burner'&&c.t>0)n++;return 1+n*.5}
+ *cells(){for(const r of this.g)for(const c of r)if(c)yield c}
+ canPay(c){return Object.entries(c).every(([k,v])=>this.stock[k]>=v)}
+ pay(c,s=1){for(const k in c)this.stock[k]-=c[k]*s}
+ build(type,x,y,dir){ // returns an error message, or the new cell
+  const old=this.at(x,y);
+  if(!this.isLit(x))return'Too dark to build here. Reclaim this area first.';
+  if(old&&type=='belt'&&old.type=='belt'){old.dir=dir;return old}
+  if(old)return'Something is already here.';
+  if(type=='digger'&&!terrain(x,y))return'A Digger must go on trees, iron ore or coal.';
+  const k=KINDS[type];if(type=='belt'){const c=this.put([x,y],type);c.dir=dir;return c}
+  if(this.wave)return'Wait until the zombies have gone.';
+  if(!this.canPay(k.cost))return'Not enough '+Object.keys(k.cost).filter(r=>this.stock[r]<k.cost[r]).map(r=>NAMES[r]).join(' and ')+' yet.';
+  if(this.mode=='alt'&&this.kh<1)return'You need 1 Know-how. Visit the Spelling Desk.';
+  this.pay(k.cost);const c=this.put([x,y],type);
+  if(this.mode=='alt')this.kh--;else if(this.spare[type]>0)this.spare[type]--;else c.live=false;
+  return c}
+ remove(x,y){const c=this.at(x,y);if(!c||c.type=='gen'||c.type=='store')return'Nothing to remove here.';
+  if(this.wave)return'Wait until the zombies have gone.';
+  if(c.type!='belt'){this.pay(KINDS[c.type].cost,-1);for(let l=1;l<c.level;l++)this.stock.plate+=5*l;
+   if(this.mode=='alt')this.kh+=c.level;else{if(c.live)this.spare[c.type]=(this.spare[c.type]||0)+1;this.spare.boost=(this.spare.boost||0)+c.level-1}}
+  if(c.item)this.stock[c.item]++;if(c.type=='furnace')this.stock.ore+=c.buf;if(c.type=='burner')this.stock.coal+=c.buf;
+  this.g[y][x]=null;return c}
+ boostError(c){if(c.level>=3)return'This is already at top speed.';if(this.wave)return'Wait until the zombies have gone.';
+  if(this.stock.plate<5*c.level)return'A boost needs '+5*c.level+' iron plates.';
+  if(this.mode=='alt'&&this.kh<1)return'You need 1 Know-how. Visit the Spelling Desk.';return''}
+ boost(c){this.stock.plate-=5*c.level;c.level++;if(this.mode=='alt')this.kh--}
+ payArea(){const n=this.lit,a=AREAS[n],s=this.site[n];if(!a||s.paid)return'';
+  if(this.stock.plate<a.cost)return'Reclaiming the '+a.name+' needs '+a.cost+' iron plates.';
+  if(this.mode=='alt'&&this.kh<3)return'You need 3 Know-how. Visit the Spelling Desk.';
+  this.stock.plate-=a.cost;s.paid=true;if(this.mode=='alt'){this.kh-=3;s.lamps=3}return''}
+ startWave(){const a=AREAS[this.lit];this.wave={left:a.n,next:0,z:[],lights:3,total:a.n}}
+ accept(c,item,fx,fy){if(!c)return false;
+  if(c.type=='store'){this.stock[item]++;if(item=='plate')this.made++;return true}
+  if(c.off||!c.live)return false;
+  if(c.type=='belt'){const d=DIRS[c.dir];if(c.item||(c.x+d[0]==fx&&c.y+d[1]==fy))return false;c.item=item;c.p=0;return true}
+  if(c.type=='furnace'&&item=='ore'&&c.buf<5||c.type=='burner'&&item=='coal'&&c.buf<5){c.buf++;return true}
+  return false}
+ eject(c,item){for(let i=0;i<4;i++){const d=DIRS[(i+(c.turn||0))%4];if(this.accept(this.at(c.x+d[0],c.y+d[1]),item,c.x,c.y)){c.turn=((c.turn||0)+i+1)%4;return true}}return false}
+ tick(dt){const sp=this.speed();
+  for(const c of this.cells()){if(c.off||!c.live)continue;const s=sp*c.level;
+   if(c.type=='belt'&&c.item){c.p+=dt*4;if(c.p>=1){c.p=1;const d=DIRS[c.dir];if(this.accept(this.at(c.x+d[0],c.y+d[1]),c.item,c.x,c.y))c.item=null}}
+   if(c.type=='digger'){c.t=Math.min(1.5,c.t+dt*s);if(c.t>=1.5&&this.eject(c,terrain(c.x,c.y)))c.t=0}
+   if(c.type=='furnace'){if(c.buf>0||c.t>=1.5)c.t=Math.min(1.5,c.t+dt*s);if(c.t>=1.5&&c.buf>0&&this.eject(c,'plate')){c.buf--;c.t=0}}
+   if(c.type=='burner'){c.t=Math.max(0,c.t-dt);if(c.t<=0&&c.buf>0){c.buf--;c.t=4}}
+   if(c.type=='turret'){c.t-=dt;c.shot-=dt}}
+  return this.wave?this.fight(dt):null}
+ fight(dt){const w=this.wave,a=AREAS[this.lit];w.next-=dt;
+  if(w.left&&w.next<=0){w.left--;w.next=1.4;w.z.push({x:a.to+.5,y:1+Math.random()*12.5,hp:a.hp,max:a.hp,wait:0})}
+  for(const z of w.z){if(z.wait>0){z.wait-=dt;continue}
+   const dx=GEN[0]+.5-z.x,dy=GEN[1]+.5-z.y,d=Math.hypot(dx,dy);if(d<.6){z.hp=0;w.lights--;continue}
+   z.x+=dx/d*dt*.9;z.y+=dy/d*dt*.9;const c=this.at(Math.floor(z.x),Math.floor(z.y));
+   if(c&&!c.off&&c.live&&['digger','furnace','turret','burner'].includes(c.type)){c.off=true;z.wait=1.5}}
+  for(const c of this.cells())if(c.type=='turret'&&c.live&&!c.off&&c.t<=0){let b=null,bd=4.8;
+   for(const z of w.z){const d=Math.hypot(z.x-c.x-.5,z.y-c.y-.5);if(z.hp>0&&d<bd){bd=d;b=z}}
+   if(b){if(!(c.buf>0)){if(this.stock.plate<1)continue;this.stock.plate--;c.buf=5}c.buf--;c.t=.5/c.level;b.hp--;c.shot=.12;c.aim=[b.x,b.y]}}
+  w.z=w.z.filter(z=>z.hp>0);
+  if(w.lights<=0){this.wave=null;return'lost'}
+  if(!w.left&&!w.z.length){this.wave=null;this.lit++;return'won'}return null}
+}
+// ===== Words: same list, shuffled, for both games. [ ] marks the usual tricky part (not shown) =====
+const WORDS=[['bec[au]se','We stayed in _ it was raining.'],['fr[ie]nd','My best _ lives next door.'],['p[eo]ple','Lots of _ were at the match.'],
+['th[ough]t','I _ I heard a noise.'],['b[eau]tiful','The sunset was _.'],['favo[u]rite','Pizza is my _ food.'],['diff[e]rent','These two socks are _.'],
+['sep[a]rate','Keep the red and blue blocks _.'],['bel[ie]ve','I can’t _ we won.'],['c[augh]t','She _ the ball with one hand.'],['en[ough]','There is _ cake for everyone.'],
+['thr[ough]','The train went _ the tunnel.'],['rec[ei]ve','Did you _ my letter?'],['su[r]prise','The party was a _.'],['int[e]rest','I read the story with great _.'],
+['[k]nowledge','The quiz tests your _.'],['ans[w]er','Do you know the _?'],['b[u]sy','The shop was very _ today.'],['min[u]te','Wait here for one _.'],['s[ai]d','“Hello,” _ the robot.'],
+['di[s]appear','The magician made the coin _.'],['def[i]n[ite]ly','I will _ be there.'],['r[h]ythm','Clap along to the _.'],['gover[n]ment','The _ makes the laws.'],['proba[b]ly','It will _ snow tonight.'],['str[aigh]t','Draw a _ line.']];
+const plain=w=>w.replace(/[\[\]]/g,''),
+// Highlight the letters the player actually got wrong: line the two spellings up, mark letters they missed,
+// and where they only added letters, mark the letter just before.
+ hit=(right,typed)=>{const n=right.length,m=typed.length,L=Array.from({length:n+1},()=>Array(m+1).fill(0));
+  for(let i=n-1;i>=0;i--)for(let j=m-1;j>=0;j--)L[i][j]=right[i]==typed[j]?1+L[i+1][j+1]:Math.max(L[i+1][j],L[i][j+1]);
+  const bad=Array(n).fill(false);let i=0,j=0;
+  while(i<n||j<m){let miss=0,extra=0;const at=i;
+   while((i<n||j<m)&&!(i<n&&j<m&&right[i]==typed[j])){if(j>=m||(i<n&&L[i+1][j]>=L[i][j+1])){bad[i++]=true;miss++}else{j++;extra++}}
+   if(extra&&!miss)bad[Math.max(0,at-1)]=true;
+   if(i<n&&j<m){i++;j++}}
+  return[...right].map((c,k)=>bad[k]?'<b>'+c+'</b>':c).join('')};
+</script>
+<script>
+// ===== Page =====
+const $=id=>document.getElementById(id),cv=$('c'),cx=cv.getContext('2d'),S=42;
+let w=null,queue=[],tool='digger',dir=0,hover=null,drag=null,log,ask=null,note='',noteT=0,last=0,selected=null,placedLast=null;
+let voice=null;
+function findVoice(){const v=window.speechSynthesis?speechSynthesis.getVoices():[];voice=v.find(x=>/en[-_]GB/i.test(x.lang)&&x.localService)||v.find(x=>/en[-_]GB/i.test(x.lang))||null;
+ $('vinfo').textContent=voice?'UK voice found: '+voice.name:'No UK voice found, so words will be shown for a moment instead.'}
+if(window.speechSynthesis)speechSynthesis.onvoiceschanged=findVoice;findVoice();
+const silent=()=>$('flash').checked||!voice;
+function say(t){if(silent())return;speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(t);u.voice=voice;u.lang='en-GB';u.rate=.85;speechSynthesis.speak(u)}
+$('testv').onclick=()=>say('Hello. Can you hear this clearly?');
+document.querySelectorAll('[data-m]').forEach(b=>b.onclick=()=>start(b.dataset.m));
+function start(m){w=new World(m);queue=WORDS.map(x=>x).sort(()=>Math.random()-.5);log={t:0,spell:0,first:0,fixed:0,later:0,bursts:0,wrong:[],lost:0};
+ tool='digger';dir=0;selected=null;ask=null;note='';$('panel').style.display='none';$('menu').style.display='none';$('end').style.display='none';$('game').style.display='block';$('desk').style.display=m=='alt'?'':'none';drawTools()}
+function tell(t){note=t;noteT=5}
+function drawTools(){$('tools').innerHTML='';[...Object.keys(KINDS),'remove'].forEach((k,i)=>{const b=document.createElement('button'),d=KINDS[k];
+ const price=!d?'full refund':k=='belt'?'free · R turns it':Object.entries(d.cost).map(([r,n])=>n+' '+NAMES[r])+(w.mode=='alt'?' + 1 Know-how':'');
+ b.innerHTML=(i+1)+'. '+(d?d.name:'Remove')+'<small>'+price+'</small>';b.className=tool==k?'on':'';b.onclick=()=>{tool=k;drawTools()};$('tools').append(b)});
+ const b=document.createElement('button');b.innerHTML='7. Boost<small>plates'+(w.mode=='alt'?' + 1 Know-how':'')+'</small>';b.className=tool=='boost'?'on':'';b.onclick=()=>{tool='boost';drawTools()};$('tools').append(b)}
+
+// --- the spelling steps, identical in both games ---
+function spell(title,where,done,more){ // where: null = desk, or [x,y] = beside that tile
+ if(w.wave)return tell('No spelling while zombies are about.');
+ ask={title,where,done,more,word:queue.shift(),clean:true};$('panel').className=where?'':'desk';$('panel').style.display='block';showAsk()}
+function place(){if(!ask?.where)return void($('panel').style.left=$('panel').style.top='');const r=cv.getBoundingClientRect(),k=r.width/cv.width*S,p=$('panel'),[x,y]=ask.where;
+ let L=r.left+(x+1.4)*k;if(L+p.offsetWidth>innerWidth-8)L=r.left+x*k-p.offsetWidth-.4*k;
+ p.style.left=Math.max(8,L)+'px';p.style.top=Math.max(8,Math.min(innerHeight-p.offsetHeight-8,r.top+(y-1)*k))+'px'}
+function hear(){const x=plain(ask.word[0]);if(silent()){const f=$('peek');if(f){f.textContent=x;clearTimeout(hear.t);hear.t=setTimeout(()=>{if($('peek'))$('peek').textContent=''},1500)}}else say(x+'. '+ask.word[1].replace('_',x)+' '+x+'.');$('ans')?.focus()}
+function showAsk(again){const P=$('panel');P.innerHTML=`<b>${ask.title}</b><p>${ask.word[1].replace('_','______')}</p><div id="peek" class="word" style="${silent()?'min-height:48px':'display:none'}"></div>
+ <form><input id="ans" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" aria-label="Type the word"><div class="btns"><button class="main">${again?'Try it from memory':'Enter'}</button><button type="button" id="hear">${silent()?'Show again':'Hear again'}</button><button type="button" id="later">${ask.where?'Later':'Back to the factory'}</button></div></form>`;
+ P.querySelector('form').onsubmit=e=>{e.preventDefault();const v=$('ans').value.trim().toLowerCase();if(!v)return;if(v==plain(ask.word[0]))right();else wrong(v)};
+ $('hear').onclick=hear;$('later').onclick=()=>later();place();if(!again||!silent())hear();else $('ans').focus()}
+function wrong(v){ask.clean=false;log.wrong.push(v+' → '+plain(ask.word[0]));const P=$('panel');
+ P.innerHTML=`<b>Nearly. Look at the yellow part.</b><p>You typed: ${v.replace(/[<&]/g,'')}</p><div class="word">${hit(plain(ask.word[0]),v)}</div><div class="btns"><button class="main" id="go">Cover it and try again</button></div>`;
+ $('go').onclick=()=>showAsk(true);$('go').focus();place()}
+function right(){const a=ask;a.clean?log.first++:log.fixed++;if(a.clean)queue.push(a.word);else queue.splice(6,0,a.word);ask=null;$('panel').style.display='none';document.activeElement.blur?.();a.done();if(a.more)a.more()}
+function later(){if(!ask)return;queue.unshift(ask.word);if(ask.where)log.later++;ask=null;$('panel').style.display='none';if(window.speechSynthesis)speechSynthesis.cancel()}
+
+// --- Game A: a burst of five words at the desk, whenever the player likes ---
+function burst(){if(ask)return;if(w.wave)return tell('No spelling while zombies are about.');log.bursts++;let n=0;
+ const next=()=>{if(n==5){tell('Burst finished. You have '+w.kh+' Know-how to spend.');return}spell('Spelling Desk: word '+(n+1)+' of 5. Each word earns 1 Know-how. You have '+w.kh+'.',null,()=>{n++;w.kh++},next)};next()}
+$('desk').onclick=burst;
+// --- Game B: the word is how you switch the thing on, right where it stands ---
+function wake(c){spell('Switch on this '+KINDS[c.type].name,[c.x,c.y],()=>{c.live=true;c.flash=1;tell('The '+KINDS[c.type].name+' is running!')})}
+function lamp(){const s=w.site[w.lit];spell('Light lamp '+(s.lamps+1)+' of 3 at the edge of the '+AREAS[w.lit].name,[AREAS[w.lit].from,3+s.lamps*4],()=>{s.lamps++;tell(s.lamps==3?'All three lamps are lit. Click the dark area when you are ready for the zombies.':'Lamp lit!')})}
+
+function clickArea(){const n=w.lit,a=AREAS[n],s=w.site[n];if(w.wave)return;
+ if(!s.paid){const e=w.payArea();if(e)return tell(e);tell(w.mode=='alt'?'The lamps are ready. Click the dark area again to start.':'Now light the three lamps.');if(w.mode=='woven')lamp();return}
+ if(s.lamps<3)return lamp();
+ w.startWave();tell('Here they come!')}
+function use(x,y,isDrag){const c=w.at(x,y);
+ if(!w.isLit(x)){if(isDrag)return;if(w.areaOf(x)==w.lit)return clickArea();return tell('Reclaim the '+AREAS[w.lit].name+' first.')}
+ if(tool=='remove'){const r=w.remove(x,y);if(typeof r=='string'&&!isDrag)tell(r);return}
+ if(c&&c.off){c.off=false;return tell('Repaired, for free.')}
+ if(c&&!c.live)return isDrag?0:wake(c);
+ if(tool=='boost'){if(!c||c.type=='belt'||!KINDS[c.type]||c.type=='burner')return tell('Choose a Digger, Furnace or Turret to boost.');const e=w.boostError(c);if(e)return tell(e);
+  const go=()=>{w.boost(c);tell('Boosted to speed '+c.level+'!')};if(w.mode=='alt')return go();if(w.spare.boost>0){w.spare.boost--;return go()}
+  return spell('Boost this '+KINDS[c.type].name,[x,y],()=>{const e=w.boostError(c);e?tell(e):go()})}
+ const r=w.build(tool,x,y,dir);if(typeof r=='string'){if(!isDrag)tell(r)}else if(!r.live)wake(r)}
+function cell(e){const r=cv.getBoundingClientRect();return[Math.floor((e.clientX-r.left)/r.width*W),Math.floor((e.clientY-r.top)/r.height*H)]}
+cv.onpointerdown=e=>{if(e.button)return;const[x,y]=cell(e);if(ask)later();use(x,y);if(tool=='belt'||tool=='remove')drag=[x,y];e.preventDefault()};
+cv.onpointermove=e=>{const[x,y]=cell(e);hover=[x,y];if(!drag||(x==drag[0]&&y==drag[1]))return;
+ if(tool=='remove'){use(x,y,true);drag=[x,y];return}
+ while(drag[0]!=x||drag[1]!=y){let d=Math.abs(x-drag[0])>=Math.abs(y-drag[1])?(x>drag[0]?0:2):(y>drag[1]?1:3);dir=d;const o=w.at(...drag);if(o?.type=='belt')o.dir=d;drag=[drag[0]+DIRS[d][0],drag[1]+DIRS[d][1]];use(...drag,true)}};
+onpointerup=()=>drag=null;cv.onpointerleave=()=>hover=null;
+onkeydown=e=>{if(!w||$('game').style.display=='none')return;if(e.key=='Escape')return later();if(ask||e.ctrlKey||e.metaKey)return;
+ if(e.key=='r'||e.key=='R'){dir=(dir+1)%4;const c=hover&&w.at(...hover);if(c?.type=='belt')c.dir=(c.dir+1)%4,dir=c.dir}
+ const t=[...Object.keys(KINDS),'remove','boost'][+e.key-1];if(t){tool=t;drawTools()}};
+$('repair').onclick=()=>{for(const c of w.cells())c.off=false;tell('Everything is repaired.')};
+$('finish').onclick=()=>finish();
+function finish(){later();const m=s=>Math.floor(s/60)+'m '+Math.round(s%60)+'s',live=[...w.cells()].filter(c=>KINDS[c.type]&&c.type!='belt');
+ const txt=`Game ${w.mode=='alt'?'A':'B'}
+Time played: ${m(log.t)}, of which spelling: ${m(log.spell)} (${Math.round(log.spell/Math.max(1,log.t)*100)}%)
+Words spelt: ${log.first+log.fixed} (right first time: ${log.first}, put right: ${log.fixed})
+${w.mode=='alt'?'Trips to the Spelling Desk: '+log.bursts+'\nKnow-how not spent: '+w.kh:'Times a word was put off: '+log.later+'\nMachines never switched on: '+live.filter(c=>!c.live).length}
+Areas reclaimed: ${w.lit-1} of 2, after ${log.lost} failed wave(s)
+Machines built: ${live.length}
+Mistakes: ${log.wrong.join(', ')||'none'}`;
+ $('game').style.display='none';$('end').style.display='block';$('end').innerHTML='<h1>'+(w.lit==3?'The valley is lit!':'Thanks for playing')+'</h1><p>For the grown-up. Write this down before moving on: it is not saved.</p><pre></pre><button id="back" class="main">Choose a game</button>';
+ $('end').querySelector('pre').textContent=txt;w=null;$('back').onclick=()=>{$('end').style.display='none';$('menu').style.display='block'}}
+
+function goal(){const n=w.lit,cs=[...w.cells()],has=t=>cs.some(c=>c.type==t&&c.live),s=w.site[n],a=AREAS[n],alt=w.mode=='alt';
+ if(w.wave)return`Zombies! Lights left at the generator: ${w.wave.lights} of 3. Still to come: ${w.wave.left}`;
+ if(cs.some(c=>c.off))return'Some machines are switched off. Repair them for free.';
+ const b=cs.find(c=>!c.live);if(b)return`Your ${KINDS[b.type].name} is waiting to be switched on. Click it.`;
+ if(n==3)return'You lit the whole valley! Keep building as long as you like, or press Finish.';
+ if(alt&&w.kh==0&&!cs.some(c=>c.type=='digger'))return'Visit the Spelling Desk to earn Know-how for your first machine.';
+ if(!cs.some(c=>c.type=='digger'&&terrain(c.x,c.y)=='ore'))return'Put a Digger on the iron ore (orange rocks, top left).';
+ if(!has('furnace'))return'Build a Furnace to melt ore into iron plates, and join it up with belts.';
+ if(!w.made)return'Drag belts from the Digger to the Furnace, then from the Furnace to the Store.';
+ const t=cs.filter(c=>c.type=='turret'&&c.live).length,need=n==1?2:5;
+ if(n==2&&!has('burner'))return'Dig coal in the quarry and feed it to a Coal burner: everything speeds up. (Or head for the Reactor Site.)';
+ if(t<need)return`Build turrets near the generator (${t} of ${need} suggested). They use iron plates from the Store as ammunition.`;
+ if(!s.paid)return`Click the dark ${a.name} to reclaim it: ${a.cost} iron plates${alt?' + 3 Know-how':', then light 3 lamps'}. Keep about ${n==1?10:25} spare plates for ammunition.`;
+ if(s.lamps<3)return`Light the lamps at the edge of the ${a.name} (${s.lamps} of 3). Click the dark.`;
+ return`Ready? Click the dark ${a.name} to switch the lights on. The zombies will come!`}
+function tipText(){if(noteT>0)return note;if(!hover)return'';const[x,y]=hover,c=w.at(x,y);if(!w.isLit(x))return AREAS[w.areaOf(x)].name+': no power, full of zombies.';
+ if(!c)return{ore:'Iron ore',wood:'Trees',coal:'Coal',glow:'Uranium'}[terrain(x,y)]||'';
+ if(c.type=='gen')return'The generator. Keep the zombies away from it.';if(c.type=='store')return'The Store. Anything a belt brings here is yours to spend.';
+ if(c.off)return'Switched off by zombies. Click to repair, free.';if(!c.live)return'Not switched on yet. Click it.';
+ if(c.type=='belt'){const d=DIRS[c.dir],n=w.at(x+d[0],y+d[1]);return c.item&&c.p>=1?'Stuck: '+(n?'the next thing cannot take '+NAMES[c.item]+' right now.':'this belt leads nowhere.'):'Belt'}
+ if(c.type=='digger'&&c.t>=1.5)return'Digger: full up. It needs a belt beside it.';if(c.type=='furnace'&&!c.buf)return'Furnace: waiting for iron ore.';if(c.type=='burner'&&!c.t)return'Coal burner: waiting for coal.';
+ return KINDS[c.type].name+(c.type=='burner'?'':', speed '+c.level)}
+
+const COL={wood:'#a9713c',ore:'#d9824b',plate:'#dfe7ee',coal:'#333',glow:'#8dff6a'},ICON={digger:'⛏️',furnace:'🔥',turret:'🎯',burner:'⚡',gen:'💡',store:'📦'};
+function draw(t){cx.textAlign='center';cx.textBaseline='middle';
+ for(let y=0;y<H;y++)for(let x=0;x<W;x++){cx.fillStyle=(x+y)%2?'#567a49':'#5b814e';cx.fillRect(x*S,y*S,S,S);const r=terrain(x,y);
+  if(r=='wood'){cx.font='28px sans-serif';cx.fillText('🌲',x*S+S/2,y*S+S/2)}else if(r){cx.fillStyle=COL[r];for(const[a,b,q]of[[12,14,8],[28,12,6],[20,30,9]]){cx.beginPath();cx.arc(x*S+a,y*S+b,q,0,7);cx.fill()}}}
+ for(const c of w.cells()){const X=c.x*S,Y=c.y*S;if(c.type=='belt'){cx.save();cx.translate(X+S/2,Y+S/2);cx.rotate(c.dir*Math.PI/2);cx.fillStyle='#3c4148';cx.fillRect(-S/2,-14,S,28);cx.strokeStyle='#8a939e';cx.lineWidth=3;
+   const o=(t/60)%14;cx.beginPath();for(const q of[-10,4]){const k=q+o-4;cx.moveTo(k-4,-7);cx.lineTo(k+3,0);cx.lineTo(k-4,7)}cx.stroke();cx.restore()}
+  else{cx.globalAlpha=c.live?1:.55;cx.fillStyle=c.off?'#553':{digger:'#8b6b3e',furnace:'#7c4236',turret:'#3f5f7f',burner:'#6a5a1e',gen:'#b08a1e',store:'#4b5a86'}[c.type];cx.fillRect(X+2,Y+2,S-4,S-4);
+   cx.font='24px sans-serif';cx.fillText(c.off?'🔧':ICON[c.type],X+S/2,Y+S/2);cx.globalAlpha=1;
+   cx.fillStyle='#ffd166';for(let i=1;i<c.level;i++)cx.fillRect(X+4+i*8-8,Y+S-9,6,5);
+   if(!c.live){cx.setLineDash([5,4]);cx.strokeStyle='#ffd166';cx.lineWidth=3;cx.strokeRect(X+2,Y+2,S-4,S-4);cx.setLineDash([])}
+   if(c.flash>0){cx.fillStyle=`rgba(255,240,150,${c.flash*.6})`;cx.beginPath();cx.arc(X+S/2,Y+S/2,S*(2-c.flash),0,7);cx.fill();c.flash-=.02}}}
+ for(const c of w.cells())if(c.type=='belt'&&c.item){const d=DIRS[c.dir];cx.fillStyle=COL[c.item];cx.beginPath();cx.arc((c.x+.5+d[0]*(c.p-.5))*S,(c.y+.5+d[1]*(c.p-.5))*S,8,0,7);cx.fill()}
+ for(let n=w.lit;n<3;n++){const a=AREAS[n],X=a.from*S,wd=(a.to-a.from+1)*S;cx.fillStyle='rgba(8,10,20,.86)';cx.fillRect(X,0,wd,H*S);
+  cx.fillStyle='#d33';for(let i=0;i<7;i++){if(Math.sin(t/700+i*2)>-.3){const ex=X+40+(i*97)%(wd-80),ey=50+(i*173)%(H*S-100);cx.fillRect(ex,ey,5,5);cx.fillRect(ex+12,ey,5,5)}}
+  cx.fillStyle='#cdd6e0';cx.font='bold 22px Verdana';cx.fillText(a.name,X+wd/2,H*S/2-14);if(n==w.lit&&!w.wave){cx.font='16px Verdana';cx.fillText(w.site[n].lamps==3?'Click to switch the lights on':'Click to reclaim',X+wd/2,H*S/2+14)}
+  if(n==w.lit)for(let i=0;i<3;i++){const on=w.site[n].lamps>i,ly=(3.5+i*4)*S;if(on){const g=cx.createRadialGradient(X+20,ly,4,X+20,ly,90);g.addColorStop(0,'rgba(255,225,130,.8)');g.addColorStop(1,'rgba(255,225,130,0)');cx.fillStyle=g;cx.fillRect(X-70,ly-90,180,180)}cx.fillStyle=on?'#ffe08a':'#4a4f58';cx.beginPath();cx.arc(X+20,ly,9,0,7);cx.fill()}}
+ if(w.wave)for(const z of w.wave.z){cx.font='30px sans-serif';cx.fillText('🧟',z.x*S,z.y*S);cx.fillStyle='#300';cx.fillRect(z.x*S-15,z.y*S-24,30,4);cx.fillStyle='#7d5';cx.fillRect(z.x*S-15,z.y*S-24,30*z.hp/z.max,4)}
+ for(const c of w.cells())if(c.type=='turret'&&c.shot>0){cx.strokeStyle='#fff3a0';cx.lineWidth=3;cx.beginPath();cx.moveTo((c.x+.5)*S,(c.y+.5)*S);cx.lineTo(c.aim[0]*S,c.aim[1]*S);cx.stroke()}
+ if(hover&&w.isLit(hover[0])){const[x,y]=hover;cx.strokeStyle='#fff';cx.lineWidth=2;cx.strokeRect(x*S+1,y*S+1,S-2,S-2);if(tool=='belt'){cx.fillStyle='#fff';cx.font='22px sans-serif';cx.fillText('→↓←↑'[dir],x*S+S/2,y*S+S/2)}if(tool=='turret'||w.at(x,y)?.type=='turret'){cx.beginPath();cx.arc((x+.5)*S,(y+.5)*S,4.8*S,0,7);cx.stroke()}}}
+function frame(t){const dt=Math.min(.1,(t-last)/1000);last=t;
+ if(w){log.t+=dt;if(ask)log.spell+=dt;noteT-=dt;const r=w.tick(dt);
+  if(r=='won')tell(AREAS[w.lit-1].name+' reclaimed! The lights are on, and they stay on.');
+  if(r=='lost'){log.lost++;tell('The dark held on this time. Nothing is lost: repair, add turrets or plates, and try again at once.')}
+  draw(t);const s=w.stock;$('stock').innerHTML=(w.mode=='alt'?`<span style="color:#ffd166">Know-how ${w.kh}</span>`:'')+['wood','ore','plate','coal','glow'].filter(k=>s[k]||k=='wood'||k=='plate').map(k=>`<span>${NAMES[k][0].toUpperCase()+NAMES[k].slice(1)} ${s[k]}</span>`).join('')+`<span>Speed ×${w.speed()}</span>`;
+  const g=goal();if($('goal').textContent!=g)$('goal').textContent=g;$('tip').textContent=tipText();$('repair').style.display=!w.wave&&[...w.cells()].some(c=>c.off)?'':'none';$('desk').disabled=!!w.wave}
+ requestAnimationFrame(frame)}
+requestAnimationFrame(frame);
+</script></body></html>
