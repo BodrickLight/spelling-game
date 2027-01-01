@@ -48,3 +48,25 @@ A structure where **Spelling Activities** and play take turns, with spelling ear
 **Woven In**:
 A structure where a **Spelling Activity** is itself a move within play.
 _Avoid_: Integrated, embedded
+
+### The game world
+
+**Factory**:
+Everything the **Player** has built, in every **Reclaimed Area**, including its defences.
+_Avoid_: Base, town
+
+**Know-how**:
+What the **Player** earns from **Spelling Activities** and spends on growth. It is the one thing the **Factory** can never make.
+_Avoid_: Points, coins, XP, research
+
+**Dark Area**:
+A part of the valley without power, held by zombies, where the **Player** cannot build.
+_Avoid_: Level, zone, locked area
+
+**Reclaimed Area**:
+A part of the valley with its lights on, where the **Player** can build. It never goes dark again.
+_Avoid_: Unlocked area, captured area
+
+**Wave**:
+A zombie attack that the **Player** sets off by choosing to reclaim a **Dark Area**.
+_Avoid_: Raid, battle, level
