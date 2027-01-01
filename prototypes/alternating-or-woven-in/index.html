@@ -14,7 +14,7 @@ button:disabled{opacity:.45;cursor:default}
 #game{max-width:1120px;margin:auto;padding:8px;display:none}
 #top,#tools{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:5px 0}#stock{display:flex;gap:16px;flex:1;font-weight:bold}
 #goal{background:#22303c;border-left:5px solid #ffd166;padding:6px 12px;min-height:38px}
-canvas{display:block;width:100%;border-radius:8px;cursor:crosshair}#tip{min-height:28px;color:#b9c6d2;font-size:15px}
+canvas{display:block;width:100%;border-radius:8px;cursor:crosshair;touch-action:none}#tip{min-height:28px;color:#b9c6d2;font-size:15px}
 #tools small{display:block;font-size:12px;color:#b9c6d2}
 #panel{position:fixed;display:none;background:#fbf6e9;color:#1d2126;border-radius:12px;padding:16px;box-shadow:0 8px 40px #000c;z-index:5;width:390px}
 #panel.desk{left:50%;top:50%;transform:translate(-50%,-50%);width:600px;padding:34px;font-size:20px;box-shadow:0 0 0 2000px #0009}
@@ -112,14 +112,24 @@ class World{
   if(w.lights<=0){this.wave=null;return'lost'}
   if(!w.left&&!w.z.length){this.wave=null;this.lit++;return'won'}return null}
 }
-// ===== Words: same list, shuffled, for both games. [ ] marks the tricky part =====
+// ===== Words: same list, shuffled, for both games. [ ] marks the usual tricky part (not shown) =====
 const WORDS=[['bec[au]se','We stayed in _ it was raining.'],['fr[ie]nd','My best _ lives next door.'],['p[eo]ple','Lots of _ were at the match.'],
 ['th[ough]t','I _ I heard a noise.'],['b[eau]tiful','The sunset was _.'],['favo[u]rite','Pizza is my _ food.'],['diff[e]rent','These two socks are _.'],
 ['sep[a]rate','Keep the red and blue blocks _.'],['bel[ie]ve','I can’t _ we won.'],['c[augh]t','She _ the ball with one hand.'],['en[ough]','There is _ cake for everyone.'],
 ['thr[ough]','The train went _ the tunnel.'],['rec[ei]ve','Did you _ my letter?'],['su[r]prise','The party was a _.'],['int[e]rest','I read the story with great _.'],
 ['[k]nowledge','The quiz tests your _.'],['ans[w]er','Do you know the _?'],['b[u]sy','The shop was very _ today.'],['min[u]te','Wait here for one _.'],['s[ai]d','“Hello,” _ the robot.'],
 ['di[s]appear','The magician made the coin _.'],['def[i]n[ite]ly','I will _ be there.'],['r[h]ythm','Clap along to the _.'],['gover[n]ment','The _ makes the laws.'],['proba[b]ly','It will _ snow tonight.'],['str[aigh]t','Draw a _ line.']];
-const plain=w=>w.replace(/[\[\]]/g,''),hit=w=>w.replace(/\[/g,'<b>').replace(/\]/g,'</b>');
+const plain=w=>w.replace(/[\[\]]/g,''),
+// Highlight the letters the player actually got wrong: line the two spellings up, mark letters they missed,
+// and where they only added letters, mark the letter just before.
+ hit=(right,typed)=>{const n=right.length,m=typed.length,L=Array.from({length:n+1},()=>Array(m+1).fill(0));
+  for(let i=n-1;i>=0;i--)for(let j=m-1;j>=0;j--)L[i][j]=right[i]==typed[j]?1+L[i+1][j+1]:Math.max(L[i+1][j],L[i][j+1]);
+  const bad=Array(n).fill(false);let i=0,j=0;
+  while(i<n||j<m){let miss=0,extra=0;const at=i;
+   while((i<n||j<m)&&!(i<n&&j<m&&right[i]==typed[j])){if(j>=m||(i<n&&L[i+1][j]>=L[i][j+1])){bad[i++]=true;miss++}else{j++;extra++}}
+   if(extra&&!miss)bad[Math.max(0,at-1)]=true;
+   if(i<n&&j<m){i++;j++}}
+  return[...right].map((c,k)=>bad[k]?'<b>'+c+'</b>':c).join('')};
 </script>
 <script>
 // ===== Page =====
@@ -154,7 +164,7 @@ function showAsk(again){const P=$('panel');P.innerHTML=`<b>${ask.title}</b><p>${
  P.querySelector('form').onsubmit=e=>{e.preventDefault();const v=$('ans').value.trim().toLowerCase();if(!v)return;if(v==plain(ask.word[0]))right();else wrong(v)};
  $('hear').onclick=hear;$('later').onclick=()=>later();place();if(!again||!silent())hear();else $('ans').focus()}
 function wrong(v){ask.clean=false;log.wrong.push(v+' → '+plain(ask.word[0]));const P=$('panel');
- P.innerHTML=`<b>Nearly. Look at the yellow part.</b><p>You typed: ${v.replace(/[<&]/g,'')}</p><div class="word">${hit(ask.word[0])}</div><div class="btns"><button class="main" id="go">Cover it and try again</button></div>`;
+ P.innerHTML=`<b>Nearly. Look at the yellow part.</b><p>You typed: ${v.replace(/[<&]/g,'')}</p><div class="word">${hit(plain(ask.word[0]),v)}</div><div class="btns"><button class="main" id="go">Cover it and try again</button></div>`;
  $('go').onclick=()=>showAsk(true);$('go').focus();place()}
 function right(){const a=ask;a.clean?log.first++:log.fixed++;if(a.clean)queue.push(a.word);else queue.splice(6,0,a.word);ask=null;$('panel').style.display='none';document.activeElement.blur?.();a.done();if(a.more)a.more()}
 function later(){if(!ask)return;queue.unshift(ask.word);if(ask.where)log.later++;ask=null;$('panel').style.display='none';if(window.speechSynthesis)speechSynthesis.cancel()}
